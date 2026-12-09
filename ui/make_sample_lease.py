@@ -1,8 +1,8 @@
 """Generate the mock Ejari demo documents for one citizen.
 
 Writes:
-  ui/samples/lease-contract-<name>.pdf     signed tenancy contract with full terms
-  ui/samples/national-id-<name>.pdf        matching, valid national ID
+  ui/samples/<name>-tenancy-contract.pdf   signed tenancy contract with full terms
+  ui/samples/<name>-national-id.pdf        matching ID, issued when the seeded renewal completed
 
 Attach them in the chat. The agent reads them with Textract and saves their text to the
 citizen's knowledge, so contract questions are answered from the uploaded contract itself.
@@ -125,8 +125,13 @@ def write_lease_pdf(path: Path, t: dict) -> None:
     pdf.save()
 
 
+# Matches the seeded ID renewal APP-5001 (submitted 2026-08-18, 10-day processing), so the
+# new card's issue date and the completed renewal tell one consistent story
+ID_ISSUED = date(2026, 8, 28)
+
+
 def write_id_pdf(path: Path, name: str) -> None:
-    issued = date.today() - timedelta(days=400)
+    issued = ID_ISSUED
     pdf = canvas.Canvas(str(path), pagesize=A4)
     _, height = A4
     pdf.setFont("Helvetica-Bold", 18)
@@ -150,6 +155,7 @@ if __name__ == "__main__":
     slug = name.split()[0].lower()
     samples = ROOT / "ui" / "samples"
     samples.mkdir(parents=True, exist_ok=True)
-    write_lease_pdf(samples / f"lease-contract-{slug}.pdf", contract_terms(name))
-    write_id_pdf(samples / f"national-id-{slug}.pdf", name)
-    print("written:", f"lease-contract-{slug}.pdf", f"national-id-{slug}.pdf")
+    # Names start with the citizen so they can't be mixed up with older downloaded copies
+    write_lease_pdf(samples / f"{slug}-tenancy-contract.pdf", contract_terms(name))
+    write_id_pdf(samples / f"{slug}-national-id.pdf", name)
+    print("written:", f"{slug}-tenancy-contract.pdf", f"{slug}-national-id.pdf")

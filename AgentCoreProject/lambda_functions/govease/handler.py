@@ -76,7 +76,10 @@ def extract_document(document_key: str, include_text: bool = False, save_to_know
     match = re.match(r"^uploads/(CIT-\d{1,6})/(.+)$", document_key)
     if match and save_to_knowledge:
         citizen_id, name = match.groups()
-        saved = f"knowledge/{citizen_id}/{name.rsplit('.', 1)[0]}.md"
+        # Drop the random upload prefix, so uploading the same document again replaces its
+        # knowledge copy instead of leaving an older, contradicting version next to it
+        base = re.sub(r"^[0-9a-f]{8}-", "", name).rsplit(".", 1)[0]
+        saved = f"knowledge/{citizen_id}/{base}.md"
         body = "\n".join([
             f"# Uploaded document: {name.split('-', 1)[-1]}",
             f"Uploaded on {date.today().isoformat()}.",

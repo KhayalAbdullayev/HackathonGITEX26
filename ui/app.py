@@ -139,12 +139,16 @@ def upload_document(name: str, data: bytes, citizen_id: str) -> str:
     return key
 
 
-def clear_citizen_data(citizen_id: str) -> int:
-    # Removes this citizen's uploads and saved knowledge, so the demo can start from nothing on file
+def reset_demo(citizen_id: str) -> tuple[int, int]:
+    # Start the demo from nothing on file: this citizen's uploads, saved knowledge, and the
+    # applications GovEase submitted (ids APP-<citizen>-...). Seeded applications stay.
     objects = list_prefix(f"uploads/{citizen_id}/") + list_prefix(f"knowledge/{citizen_id}/")
     for obj in objects:
         s3().delete_object(Bucket=param("documents-bucket"), Key=obj["Key"])
-    return len(objects)
+    created = [a for a in applications(citizen_id) if a["application_id"].startswith(f"APP-{citizen_id}-")]
+    for app in created:
+        table("applications").delete_item(Key={"application_id": app["application_id"]})
+    return len(objects), len(created)
 
 
 # ---------------- Presentation helpers ----------------
@@ -319,8 +323,10 @@ with menu.popover("⋯ Session", width="stretch"):
     if st.button("New conversation", width="stretch"):
         st.session_state.update(session_id=str(uuid.uuid4()), messages=[], turns=[])
         st.rerun()
-    if st.button(f"Clear {profile['name'].split()[0]}'s uploaded data", width="stretch"):
-        st.toast(f"Removed {clear_citizen_data(citizen_id)} files")
+    if st.button(f"Reset {profile['name'].split()[0]}'s demo data", width="stretch",
+                 help="Removes uploads, saved knowledge, and applications submitted in the demo"):
+        files, apps_removed = reset_demo(citizen_id)
+        st.toast(f"Removed {files} files and {apps_removed} applications")
         st.session_state.update(session_id=str(uuid.uuid4()), messages=[], turns=[])
         st.rerun()
     if st.button("Sign out", width="stretch"):
