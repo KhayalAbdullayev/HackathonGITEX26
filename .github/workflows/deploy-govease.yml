@@ -1,7 +1,8 @@
 # Deploys GovEase from a GitHub-hosted runner, because the corporate proxy blocks
 # the runtime code upload from laptops. Only the parts that changed are deployed:
-#   lambda_functions/**             -> update the tool Lambda code (seconds)
-#   app/**, agentcore/**, tool_specs/** -> full AgentCore CDK deploy (minutes)
+#   lambda_functions/**                 -> update the tool Lambda code (seconds)
+#   app/GovEaseAgent/system_prompt.md   -> publish the prompt to S3; the agent reloads it within 60 s
+#   other app/**, agentcore/**, tool_specs/** -> full AgentCore CDK deploy (minutes)
 name: Deploy GovEase
 
 on:
@@ -16,6 +17,7 @@ on:
     paths:
       - "AgentCoreProject/**"
       - "ui/smoke_test.py"
+      - "ui/agent_client.py"
       - ".github/workflows/deploy-govease.yml"
 
 # One deploy at a time; cancelling would leave CloudFormation mid-update
@@ -38,6 +40,7 @@ jobs:
     outputs:
       lambda: ${{ steps.diff.outputs.lambda }}
       agent: ${{ steps.diff.outputs.agent }}
+      prompt: ${{ steps.diff.outputs.prompt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,12 +52,14 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ -z "$BEFORE" ] || \
              [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || \
              git diff --name-only "$BEFORE" "${{ github.sha }}" | grep -q '^.github/workflows/deploy-govease.yml$'; then
-            echo "lambda=true" >> "$GITHUB_OUTPUT"; echo "agent=true" >> "$GITHUB_OUTPUT"; exit 0
+            printf 'lambda=true\nagent=true\nprompt=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
           FILES="$(git diff --name-only "$BEFORE" "${{ github.sha }}")"
           echo "$FILES"
           echo "lambda=$(echo "$FILES" | grep -q '^AgentCoreProject/lambda_functions/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          echo "agent=$(echo "$FILES" | grep -qE '^AgentCoreProject/(app|agentcore|tool_specs)/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "prompt=$(echo "$FILES" | grep -q '^AgentCoreProject/app/GovEaseAgent/system_prompt.md$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          # A prompt-only edit is published to S3, so it does not need the 4-minute runtime update
+          echo "agent=$(echo "$FILES" | grep -v '^AgentCoreProject/app/GovEaseAgent/system_prompt.md$' | grep -qE '^AgentCoreProject/(app|agentcore|tool_specs)/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
   lambda:
     needs: changes
@@ -79,6 +84,25 @@ jobs:
           aws lambda update-function-code --function-name workshop-govease-tools \
             --zip-file fileb://govease-tools.zip --no-cli-pager --query LastModified --output text
           aws lambda wait function-updated-v2 --function-name workshop-govease-tools
+
+  prompt:
+    needs: changes
+    if: needs.changes.outputs.prompt == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: us-west-2
+      - name: Publish system prompt
+        run: |
+          BUCKET="$(aws ssm get-parameter --name /app/workshop/govease/documents-bucket --query Parameter.Value --output text --no-cli-pager)"
+          aws s3 cp AgentCoreProject/app/GovEaseAgent/system_prompt.md "s3://$BUCKET/config/system_prompt.md" \
+            --content-type text/markdown --no-cli-pager
 
   agent:
     needs: changes
@@ -137,9 +161,9 @@ jobs:
         run: agentcore deploy --skip-bootstrap --region us-west-2
 
   smoke-test:
-    needs: [changes, lambda, agent]
+    needs: [changes, lambda, prompt, agent]
     # Run after whichever deploy jobs ran, as long as none of them failed
-    if: always() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && (needs.changes.outputs.lambda == 'true' || needs.changes.outputs.agent == 'true')
+    if: always() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && (needs.changes.outputs.lambda == 'true' || needs.changes.outputs.agent == 'true' || needs.changes.outputs.prompt == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -153,4 +177,4 @@ jobs:
           aws-region: us-west-2
       # One question that goes model -> Gateway -> Lambda -> DynamoDB, so it checks every hop
       - name: Ask the deployed agent
-        run: uv run --python 3.12 --with boto3 python ui/smoke_test.py requirements
+        run: uv run --python 3.12 --with boto3 python ui/smoke_test.py requirements ejari

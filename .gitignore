@@ -1,2 +1,3 @@
 aws_creds.sh
 zscaler.pem
+__pycache__/
