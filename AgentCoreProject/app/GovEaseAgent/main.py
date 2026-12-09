@@ -63,6 +63,9 @@ def _session_manager(actor_id: str, session_id: str) -> AgentCoreMemorySessionMa
 
 def build_content(payload: dict[str, Any]) -> str:
     prompt = payload.get("prompt", "")
+    # A non-string prompt could carry tool-use blocks that skip the model, so accept text only
+    if not isinstance(prompt, str):
+        raise ValueError("prompt must be a string")
     actor_id = payload.get("actor_id")
     if actor_id:
         prompt += f"\n\nThe citizen's id is {actor_id}."
