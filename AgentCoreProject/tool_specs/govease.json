@@ -1,11 +1,13 @@
 [
   {
     "name": "extract_document",
-    "description": "Read an uploaded ID, license, or contract with Amazon Textract and return its form fields. The document's full text is also saved to the citizen's knowledge, so call search_knowledge afterwards to answer questions about its clauses. Use the document_key the citizen provided.",
+    "description": "Read an uploaded ID, license, or contract with Amazon Textract and return its form fields. By default the document's full text is also saved to the citizen's knowledge, so search_knowledge can answer questions about its clauses later. Set include_text to get the full text back directly, and save_to_knowledge to false to read it without storing it. Use the document_key the citizen provided.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "document_key": {"type": "string", "description": "S3 key of the uploaded document, for example samples/national-id.pdf"}
+        "document_key": {"type": "string", "description": "S3 key of the uploaded document, for example samples/national-id.pdf"},
+        "include_text": {"type": "boolean", "description": "Return the document's full text as well as its fields. Default false."},
+        "save_to_knowledge": {"type": "boolean", "description": "Save the document's text to the citizen's knowledge. Default true."}
       },
       "required": ["document_key"]
     }

@@ -75,6 +75,33 @@ def s3():
     return boto3.client("s3", region_name=REGION)
 
 
+ARABIC = re.compile(r"[\u0600-\u06FF]")
+
+
+def is_arabic(text: str) -> bool:
+    # Mostly-Arabic text, ignoring digits, Latin ids, and punctuation
+    letters = re.findall(r"[A-Za-z\u0600-\u06FF]", text)
+    return bool(letters) and sum(1 for c in letters if ARABIC.match(c)) / len(letters) > 0.5
+
+
+def translate(text: str) -> tuple[str, str, int]:
+    # Arabic to English or English to Arabic with Amazon Translate; returns text, direction, ms
+    target = "en" if is_arabic(text) else "ar"
+    started = time.time()
+    result = boto3.client("translate", region_name=REGION).translate_text(
+        Text=text[:9000], SourceLanguageCode="auto", TargetLanguageCode=target
+    )
+    return result["TranslatedText"], f"{result['SourceLanguageCode']}→{target}", int((time.time() - started) * 1000)
+
+
+def show_text(text: str) -> None:
+    # Arabic reads right to left; blank lines around the text keep its markdown formatting
+    if is_arabic(text):
+        st.markdown(f"<div dir='rtl' style='text-align:right'>\n\n{text}\n\n</div>", unsafe_allow_html=True)
+    else:
+        st.markdown(text)
+
+
 def table(name: str):
     return boto3.resource("dynamodb", region_name=REGION).Table(param(f"{name}-table"))
 
@@ -210,7 +237,8 @@ def render_step_details(step: dict[str, Any]) -> None:
 
 def render_turn(turn: dict[str, Any], number: int, expanded: bool) -> None:
     secs = (turn.get("ms") or 0) / 1000
-    title = f"Turn {number} · {len(turn['steps'])} tool calls · {secs:.1f} s"
+    mode = "" if turn.get("knowledge", True) else " · KB off"
+    title = f"Turn {number} · {len(turn['steps'])} tool calls · {secs:.1f} s{mode}"
     with st.expander(title, expanded=expanded):
         if not turn["steps"]:
             st.caption("Answered without tools." if "ms" in turn else "Waiting for the agent…")
@@ -313,9 +341,30 @@ st.markdown(
 chat_col, process_col = st.columns([1.2, 1], gap="large")
 
 with chat_col:
-    for msg in st.session_state.messages:
+    c1, c2 = st.columns([1, 1.3])
+    use_kb = c1.toggle("Use knowledge base", value=True, key="use_kb",
+                       help="Off: the agent ignores stored knowledge and works only from documents attached in this chat.")
+    reply_lang = c2.segmented_control("Reply in", ["Auto", "English", "العربية"], default="Auto",
+                                      key="reply_lang", label_visibility="collapsed")
+    if not use_kb:
+        st.caption("Knowledge base off · attach documents to the chat and the agent reads them directly.")
+
+    for i, msg in enumerate(st.session_state.messages):
         with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
+            show_text(msg["content"])
+            if msg.get("translation"):
+                with st.container(border=True):
+                    show_text(msg["translation"])
+                    st.caption(f"Amazon Translate · {msg['translation_info']}")
+            elif msg["role"] == "assistant" and not msg["content"].startswith("⚠️"):
+                label = "🌐 English" if is_arabic(msg["content"]) else "🌐 العربية"
+                if st.button(label, key=f"tr{i}", help="Translate this reply with Amazon Translate"):
+                    try:
+                        text, direction, ms = translate(msg["content"])
+                        msg.update(translation=text, translation_info=f"{direction} · {ms} ms")
+                    except Exception as exc:
+                        st.error(f"Translation failed: {type(exc).__name__}: {exc}")
+                    st.rerun()
 
 with process_col:
     st.markdown("##### What the agent is doing")
@@ -372,7 +421,7 @@ if prompt:
     st.session_state.turns.append(turn)
     with chat_col:
         with st.chat_message("user"):
-            st.markdown(shown)
+            show_text(shown)
         with st.chat_message("assistant"):
             reply = st.empty()
             reply.markdown("_Thinking…_")
@@ -386,8 +435,13 @@ if prompt:
     def log(line: str) -> None:
         turn["log"].append((time.time() - started, line))
 
-    log(f"POST InvokeAgentRuntime · actor={citizen_id} · documents={len(keys)}")
-    payload = {"prompt": prompt, "actor_id": citizen_id}
+    language = {"English": "en", "العربية": "ar"}.get(reply_lang or "Auto", "")
+    log(f"POST InvokeAgentRuntime · actor={citizen_id} · documents={len(keys)} · "
+        f"knowledge={'on' if use_kb else 'off'} · reply={language or 'auto'}")
+    payload = {"prompt": prompt, "actor_id": citizen_id, "use_knowledge": use_kb}
+    if language:
+        payload["reply_language"] = language
+    turn["knowledge"] = use_kb
     if keys:
         payload.update(document_key=keys[0], document_keys=keys)
     try:
@@ -416,7 +470,8 @@ if prompt:
                 if not text:
                     log("model streaming answer")
                 text += event["data"]
-                reply.markdown(text + " ▌")
+                with reply.container():
+                    show_text(text + " ▌")
             elif kind == "done":
                 text = event.get("text") or text
                 turn.update({k: event[k] for k in ("ms", "cycles", "input_tokens", "output_tokens")
@@ -429,6 +484,7 @@ if prompt:
         text = f"⚠️ Could not reach the agent: {type(exc).__name__}: {exc}"
         log(f"client error · {type(exc).__name__}")
     turn["ms"] = turn.get("ms") or int((time.time() - started) * 1000)
-    reply.markdown(text)
+    with reply.container():
+        show_text(text)
     st.session_state.messages.append({"role": "assistant", "content": text})
     st.rerun()

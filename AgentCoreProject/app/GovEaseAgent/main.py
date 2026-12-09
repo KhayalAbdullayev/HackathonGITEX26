@@ -33,6 +33,7 @@ MEMORY_ID = os.environ.get("MEMORY_GOVEASE_MEMORY_ID")
 PROMPT_FILE = Path(__file__).with_name("system_prompt.md")
 PROMPT_KEY = "config/system_prompt.md"
 PROMPT_TTL_SECONDS = 60
+LANGUAGES = {"en": "English", "ar": "Arabic"}
 
 app = BedrockAgentCoreApp()
 model = BedrockModel(model_id=MODEL_ID, region_name=REGION)
@@ -85,7 +86,21 @@ def build_content(payload: dict[str, Any]) -> str:
     # Only S3 keys reach the model; Textract reads the documents inside the tool Lambda
     for key in document_keys(payload):
         prompt += f"\nThe citizen uploaded a document with document_key: {key}"
+    if not use_knowledge(payload):
+        prompt += ("\n\nKnowledge base is OFF for this message. search_knowledge is not available. "
+                   "Work only from documents attached in this conversation: call extract_document with "
+                   "include_text=true and save_to_knowledge=false, and answer from the returned text and "
+                   "fields. If the answer needs a document that has not been attached, ask the citizen to "
+                   "attach it.")
+    language = LANGUAGES.get(payload.get("reply_language", ""))
+    if language:
+        prompt += f"\n\nReply in {language}, whatever language the question or documents are in."
     return prompt
+
+
+def use_knowledge(payload: dict[str, Any]) -> bool:
+    # On unless the caller turns it off explicitly
+    return payload.get("use_knowledge") is not False
 
 
 def _tool_output(content: list[dict[str, Any]]) -> Any:
@@ -149,7 +164,11 @@ async def run_agent(payload: dict[str, Any], session_id: str) -> AsyncIterator[d
     gateway = MCPClient(url=GATEWAY_URL, headers={"Authorization": f"Bearer {await _gateway_token()}"})
     with gateway:
         tools = gateway.list_tools_sync()
-        yield {"type": "tools", "names": [t.tool_name.split("___")[-1] for t in tools]}
+        if not use_knowledge(payload):
+            # Removing the tool guarantees the agent cannot read stored knowledge in this mode
+            tools = [t for t in tools if not t.tool_name.endswith("search_knowledge")]
+        yield {"type": "tools", "names": [t.tool_name.split("___")[-1] for t in tools],
+               "knowledge": use_knowledge(payload)}
         agent = Agent(model=model, system_prompt=system_prompt(), tools=tools,
                       session_manager=session_manager, callback_handler=None)
         async for item in stream(agent):
