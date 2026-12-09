@@ -1,0 +1,28 @@
+{
+  "mcpServers": {
+    "aws-documentation": {
+      "command": "uvx",
+      "args": ["awslabs.aws-documentation-mcp-server@latest"],
+      "env": { "FASTMCP_LOG_LEVEL": "ERROR" },
+      "disabled": false,
+      "autoApprove": ["search_documentation", "read_documentation"]
+    },
+    "bedrock-agentcore": {
+      "command": "uvx",
+      "args": ["awslabs.amazon-bedrock-agentcore-mcp-server@latest"],
+      "env": { "FASTMCP_LOG_LEVEL": "ERROR" },
+      "disabled": false,
+      "autoApprove": []
+    },
+    "strands-agents": {
+  "command": "/opt/homebrew/bin/uvx",
+  "args": ["--offline", "strands-agents-mcp-server"],
+  "env": {
+    "FASTMCP_LOG_LEVEL": "ERROR",
+    "SSL_CERT_FILE": "/Users/ahmad.awwad/future-vision-agent/zscaler.pem"
+  },
+  "disabled": false,
+  "autoApprove": ["search_docs", "fetch_doc"]
+}
+  }
+}

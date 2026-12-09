@@ -1,0 +1,72 @@
+[
+  {
+    "name": "extract_document",
+    "description": "Read an uploaded ID, license, or contract from the documents bucket with Amazon Textract and return its form fields as key-value pairs. Use the document_key the citizen provided.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_key": {"type": "string", "description": "S3 key of the uploaded document, for example samples/national-id.pdf"}
+      },
+      "required": ["document_key"]
+    }
+  },
+  {
+    "name": "lookup_service",
+    "description": "Return the required documents, fee, department, and processing time (timeline_days) for a government service. Pass service_id if known, otherwise part of the service name such as 'address' or 'license'.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "service_id": {"type": "string", "description": "Service id, for example SVC-LICENSE-RENEW"},
+        "name": {"type": "string", "description": "Part of the service name to search for"}
+      }
+    }
+  },
+  {
+    "name": "submit_application",
+    "description": "FINAL ACTION. Submit an application for a service on the citizen's behalf and return its application id and expected completion date. Only call this after the citizen has confirmed the extracted details and the order of services.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "citizen_id": {"type": "string", "description": "Citizen id, for example CIT-01"},
+        "service_id": {"type": "string", "description": "Service id from lookup_service"}
+      },
+      "required": ["citizen_id", "service_id"]
+    }
+  },
+  {
+    "name": "check_status",
+    "description": "Return the status of an application by application_id, or of all a citizen's applications by citizen_id. Flags applications that are overdue.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "application_id": {"type": "string", "description": "Application id, for example APP-5001"},
+        "citizen_id": {"type": "string", "description": "Citizen id, to list all of their applications"}
+      }
+    }
+  },
+  {
+    "name": "book_appointment",
+    "description": "Confirm an appointment for a service on the requested date.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "citizen_id": {"type": "string", "description": "Citizen id"},
+        "service_id": {"type": "string", "description": "Service id"},
+        "preferred_date": {"type": "string", "description": "Requested date in YYYY-MM-DD format"}
+      },
+      "required": ["citizen_id", "service_id", "preferred_date"]
+    }
+  },
+  {
+    "name": "translate_text",
+    "description": "Translate text into the citizen's language with Amazon Translate. The source language is detected automatically.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {"type": "string", "description": "Text to translate"},
+        "target_language": {"type": "string", "description": "Target language code, for example ar or en"}
+      },
+      "required": ["text", "target_language"]
+    }
+  }
+]
