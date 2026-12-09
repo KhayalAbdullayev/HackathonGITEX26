@@ -45,6 +45,18 @@
     }
   },
   {
+    "name": "search_knowledge",
+    "description": "Answer questions about the citizen's own documents, such as their tenancy contract (rent, cheque dates, chiller, deposit, renewal, early termination, move-out date), and about Ejari rules and government policy. Returns the citizen's contract clauses, matching Ejari guide sections, policy passages, and today's date. Cite the clause or section you used.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "question": {"type": "string", "description": "The citizen's question in their own words"},
+        "citizen_id": {"type": "string", "description": "Citizen id, for example CIT-01"}
+      },
+      "required": ["question", "citizen_id"]
+    }
+  },
+  {
     "name": "book_appointment",
     "description": "Confirm an appointment for a service on the requested date.",
     "inputSchema": {

@@ -12,6 +12,7 @@ SCENARIOS = {
     "requirements": [{"prompt": "What documents do I need to renew a business license, and what does it cost?", "actor_id": "CIT-01"}],
     "extract": [{"prompt": "Read my uploaded ID and tell me which fields you found.", "document_key": "samples/national-id.pdf", "actor_id": "CIT-01"}],
     "ejari": [{"prompt": "What does Ejari tenancy contract registration need and cost?", "actor_id": "CIT-01"}],
+    "contract": [{"prompt": "When is my next cheque due, and is chiller included in my contract?", "actor_id": "CIT-01"}],
 }
 
 

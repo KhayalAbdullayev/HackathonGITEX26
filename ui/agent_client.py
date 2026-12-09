@@ -30,7 +30,8 @@ def invoke(arn: str, session_id: str, payload: dict[str, Any]) -> Iterator[dict[
         agentRuntimeArn=arn, runtimeSessionId=session_id, payload=json.dumps(payload).encode()
     )
     if "text/event-stream" in response.get("contentType", ""):
-        for line in response["response"].iter_lines():
+        # Small reads hand each event over as it arrives; the default 1 KB read held the stream back
+        for line in response["response"].iter_lines(chunk_size=10):
             if line.startswith(b"data: "):
                 event = json.loads(line[6:])
                 # The runtime wraps generator errors as plain strings; surface them as error events

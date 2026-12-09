@@ -4,6 +4,7 @@ Real: the deployed AgentCore agent, its Gateway tools, Textract, DynamoDB, S3 up
 Mock: the UAE PASS sign-in screen, and the seeded citizens CIT-01..03.
 """
 
+import json
 import re
 import time
 import uuid
@@ -33,6 +34,14 @@ DEMO_DOCS = {
     "Kit lease contract": "samples/lease-contract.pdf",
 }
 DEMO_DEFAULT = ["Aisha's national ID (valid)", "Aisha's signed tenancy contract"]
+CONTRACT_QUESTIONS = [
+    "When is my next cheque due?",
+    "Is chiller included in my contract?",
+    "What is the final date for leaving the apartment?",
+    "What is the penalty if I leave early?",
+    "When will I get my security deposit back?",
+    "By when must I tell the landlord I won't renew?",
+]
 
 # How each tool is described to the audience, and which AWS service does the work
 TOOLS = {
@@ -40,6 +49,7 @@ TOOLS = {
     "lookup_service": ("📋", "Look up service rules", "Amazon DynamoDB"),
     "submit_application": ("📤", "Submit application", "Amazon DynamoDB"),
     "check_status": ("🔎", "Check application status", "Amazon DynamoDB"),
+    "search_knowledge": ("📚", "Search contract and knowledge", "S3 knowledge + Bedrock KB"),
     "book_appointment": ("📅", "Book appointment", "Scheduler (mock)"),
     "translate_text": ("🌐", "Translate", "Amazon Translate"),
 }
@@ -119,8 +129,9 @@ def resolve_documents(labels: list[str], options: dict[str, str]) -> list[str]:
 # ---------------- Presentation helpers ----------------
 
 def mask(value: Any) -> Any:
-    # Long digit runs are ID-like; show only the last 4 characters on a projected screen
-    if isinstance(value, str) and len(re.sub(r"\D", "", value)) >= 8:
+    # Long digit runs are ID-like; show only the last 4 characters on a projected screen.
+    # Dates also have 8 digits, so leave values that start with a YYYY-MM-DD date alone.
+    if isinstance(value, str) and not re.match(r"\d{4}-\d{2}-\d{2}", value) and len(re.sub(r"\D", "", value)) >= 8:
         return re.sub(r"\d(?=(?:\D*\d){4})", "•", value)
     return value
 
@@ -174,8 +185,29 @@ def render_step(step: dict[str, Any], batch_size: int = 1) -> None:
         )
     elif step["name"] == "check_status" and isinstance(out, dict) and out.get("applications"):
         st.dataframe(out["applications"], hide_index=True, width="stretch")
+    elif step["name"] == "search_knowledge" and isinstance(out, dict) and "personal_documents" in out:
+        rows = (
+            [{"Source": "🔒 Your documents", "Document": p["source"], "Passage": p["section"]}
+             for p in out["personal_documents"]]
+            + [{"Source": "📘 Ejari guide", "Document": p["source"], "Passage": p["section"]}
+               for p in out["ejari_guide"]]
+            + [{"Source": "🏛️ Bedrock Knowledge Base", "Document": p["source"], "Passage": f"relevance {p['score']}"}
+               for p in out["policy_knowledge_base"]]
+        )
+        st.caption(f"Retrieved {len(rows)} passages · today is {out.get('today')}")
+        st.dataframe(rows, hide_index=True, width="stretch")
     with st.expander("Raw tool call", expanded=False):
         st.json({"input": mask_all(step["input"]), "output": out})
+
+
+def format_log(log: list[tuple[float, str]]) -> str:
+    return "\n".join(f"+{t:6.2f}s  {line}" for t, line in log)
+
+
+def compact(data: Any, limit: int = 160) -> str:
+    # One-line, masked preview of a tool's input or output for the activity log
+    text = json.dumps(mask_all(data), ensure_ascii=False, default=str)
+    return text if len(text) <= limit else text[:limit] + "…"
 
 
 def batch_size(steps: list[dict[str, Any]], step: dict[str, Any]) -> int:
@@ -327,12 +359,16 @@ with process_col:
                     render_step(step, batch_size(turn["steps"], step))
                 if "ms" in turn:
                     render_summary(turn)
+                if turn.get("log"):
+                    with st.popover("📜 Full activity log", width="stretch"):
+                        st.code(format_log(turn["log"]), language="text")
 
 
 # ---------------- Input: demo button, quick replies, or typed message ----------------
 
-prompt = st.chat_input("Ask GovEase about a government service")
+prompt = st.chat_input("Ask GovEase about a government service or your contract")
 keys: list[str] = []
+attach = True  # Contract questions are answered from stored knowledge, so they skip uploads
 last = st.session_state.messages[-1]["content"] if st.session_state.messages else ""
 awaiting_confirmation = bool(re.search(r"confirm|reply \"?yes", last, re.I))
 if awaiting_confirmation and not prompt and not run_demo:
@@ -343,12 +379,20 @@ if awaiting_confirmation and not prompt and not run_demo:
         if c2.button("✋ Not yet", width="stretch"):
             prompt = "Not yet, please don't submit anything."
 
+if not prompt and not run_demo:
+    with chat_col:
+        st.caption("Ask about your tenancy contract:")
+        qcols = st.columns(3)
+        for n, question in enumerate(CONTRACT_QUESTIONS):
+            if qcols[n % 3].button(question, key=f"q{n}", width="stretch"):
+                prompt, attach = question, False
+
 if run_demo:
     citizen_id = DEMO_CITIZEN  # The sample documents name Aisha, so the demo always runs as her
     prompt = DEMO_REQUEST + (" I've attached: " + ", ".join(picked) + "." if picked else "")
     st.session_state.update(session_id=str(uuid.uuid4()), messages=[], turns=[], sent_docs=[])
 # Attach each ticked document once per conversation, not again on every follow-up message
-new_docs = [label for label in picked if label not in st.session_state.get("sent_docs", [])]
+new_docs = [label for label in picked if label not in st.session_state.get("sent_docs", [])] if attach else []
 if prompt and new_docs:
     try:
         keys = resolve_documents(new_docs, options)
@@ -360,7 +404,7 @@ if prompt and new_docs:
 if prompt:
     shown = prompt + ("\n\n" + "  ".join(f"📎 `{short_name(k)}`" for k in keys) if keys else "")
     st.session_state.messages.append({"role": "user", "content": shown})
-    turn: dict[str, Any] = {"steps": []}
+    turn: dict[str, Any] = {"steps": [], "log": []}
     st.session_state.turns.append(turn)
     with chat_col:
         with st.chat_message("user"):
@@ -374,25 +418,36 @@ if prompt:
     if keys:
         payload.update(document_key=keys[0], document_keys=keys)
     text, started = "", time.time()
+
+    def log(line: str) -> None:
+        # Every event goes to the live panel and to the turn's log, with time since the request
+        turn["log"].append((time.time() - started, line))
+        live.write(f"`+{time.time() - started:5.1f}s` {line}")
+
+    log(f"📨 Request sent to AgentCore Runtime · citizen {citizen_id} · {len(keys)} document(s)")
     try:
         for event in invoke(arn(), st.session_state.session_id, payload):
             kind = event.get("type")
             if kind == "start":
                 turn["model"] = event.get("model")
-                live.write(f"🧠 Planning with {event.get('model')} · memory {'on' if event.get('memory') else 'off'}")
+                log(f"🧠 Agent started · {event.get('model')} · memory {'on' if event.get('memory') else 'off'}")
             elif kind == "tools":
-                live.write(f"🔌 Connected to {len(event['names'])} tools through AgentCore Gateway")
+                log(f"🔌 Gateway connected · {len(event['names'])} tools: {', '.join(event['names'])}")
             elif kind == "tool_start":
                 turn["steps"].append(dict(event))
                 icon, label, service = TOOLS.get(event["name"], ("🛠️", event["name"], "AWS Lambda"))
-                live.write(f"{icon} {label} · {service} ...")
+                log(f"{icon} → {event['name']} via {service} · input {compact(event['input'])}")
             elif kind == "tool_end":
                 step = next((s for s in turn["steps"] if s["id"] == event["id"]), None)
+                log(f"✅ ← {step['name'] if step else 'tool'} {event['status']} in {event['ms']} ms · "
+                    f"output {compact(event['output'])}")
                 if step:
                     step.update(status=event["status"], output=event["output"], ms=event["ms"])
                     with live:
                         render_step(step, batch_size(turn["steps"], step))
             elif kind == "text":
+                if not text:
+                    log("✍️ Model is writing the answer")
                 text += event["data"]
                 reply.markdown(text + " ▌")
             elif kind == "done":
@@ -400,8 +455,11 @@ if prompt:
                 # Older deployments send no metrics, so store only the values that arrived
                 turn.update({k: event[k] for k in ("ms", "cycles", "input_tokens", "output_tokens")
                              if event.get(k) is not None})
+                log(f"🏁 Done · {turn.get('cycles', '?')} reasoning cycles · "
+                    f"{turn.get('input_tokens', '?')} in / {turn.get('output_tokens', '?')} out tokens")
             elif kind == "error":
                 text = f"⚠️ {event.get('message')}"
+                log(f"⚠️ Error: {event.get('message')}")
         # Fall back to the time measured here when the agent sent none
         turn["ms"] = turn.get("ms") or int((time.time() - started) * 1000)
         live.update(label=f"Done: {len(turn['steps'])} steps in {turn['ms'] / 1000:.0f} s", state="complete")

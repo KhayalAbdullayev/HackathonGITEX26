@@ -5,6 +5,7 @@ client context as "<target>___<tool>", so the handler strips the prefix and
 routes on the rest.
 """
 
+import re
 import uuid
 from datetime import date, timedelta
 from functools import lru_cache
@@ -128,6 +129,60 @@ def check_status(application_id: str = "", citizen_id: str = "") -> dict:
     return {"applications": items}
 
 
+# ---------- search_knowledge ----------
+
+CITIZEN_ID = re.compile(r"^CIT-\d{1,6}$")
+
+
+def _sections(markdown: str, source: str) -> list[dict]:
+    # Split on headings so the agent gets clause-sized passages it can cite
+    parts = re.split(r"\n(?=#{2,3} )", markdown)
+    return [{"source": source, "section": p.splitlines()[0].lstrip("# ").strip(), "text": p.strip()}
+            for p in parts if p.strip()]
+
+
+def _score(passage: dict, question: str) -> int:
+    words = {w for w in re.findall(r"[a-z]{3,}", question.lower())}
+    return sum(1 for w in words if w in passage["text"].lower())
+
+
+def search_knowledge(question: str, citizen_id: str) -> dict:
+    # The id becomes an S3 prefix, so accept only the expected format; in production it comes
+    # from the signed-in identity, never from the model
+    if not CITIZEN_ID.match(citizen_id or ""):
+        return {"error": "Invalid citizen_id"}
+    s3 = boto3.client("s3", region_name=REGION)
+    bucket = param("documents-bucket")
+
+    def read_prefix(prefix: str) -> list[dict]:
+        passages = []
+        for obj in s3.list_objects_v2(Bucket=bucket, Prefix=prefix).get("Contents", []):
+            if obj["Key"].endswith(".md"):
+                body = s3.get_object(Bucket=bucket, Key=obj["Key"])["Body"].read().decode()
+                passages += _sections(body, obj["Key"].rsplit("/", 1)[-1])
+        return passages
+
+    # The citizen's own documents are small, so return all of them; rank only the shared guide
+    personal = read_prefix(f"knowledge/{citizen_id}/")
+    guide = sorted(read_prefix("knowledge/shared/"), key=lambda p: _score(p, question), reverse=True)[:3]
+
+    # Shared government policy from the workshop Bedrock Knowledge Base
+    results = boto3.client("bedrock-agent-runtime", region_name=REGION).retrieve(
+        knowledgeBaseId=param("knowledge-base-id"),
+        retrievalQuery={"text": question},
+        retrievalConfiguration={"vectorSearchConfiguration": {"numberOfResults": 2}},
+    )["retrievalResults"]
+    policy = [{"source": r["location"]["s3Location"]["uri"].rsplit("/", 1)[-1], "section": "policy",
+               "text": r["content"]["text"][:1200], "score": round(r.get("score", 0), 3)} for r in results]
+
+    return {
+        "today": date.today().isoformat(),  # Lets the agent answer "next" and "how long until" questions
+        "personal_documents": personal,
+        "ejari_guide": guide,
+        "policy_knowledge_base": policy,
+    }
+
+
 # ---------- book_appointment ----------
 
 def book_appointment(citizen_id: str, service_id: str, preferred_date: str) -> dict:
@@ -155,6 +210,7 @@ TOOLS = {
     "lookup_service": lookup_service,
     "submit_application": submit_application,
     "check_status": check_status,
+    "search_knowledge": search_knowledge,
     "book_appointment": book_appointment,
     "translate_text": translate_text,
 }
