@@ -137,11 +137,13 @@ def short_name(key: str) -> str:
     return key.rsplit("/", 1)[-1].split("-", 1)[-1] if key.startswith("uploads/") else key.rsplit("/", 1)[-1]
 
 
-def render_step(step: dict[str, Any]) -> None:
+def render_step(step: dict[str, Any], batch_size: int = 1) -> None:
     icon, label, service = TOOLS.get(step["name"], ("🛠️", step["name"], "AWS Lambda"))
     done = "output" in step
     ok = done and step.get("status") == "success" and not (isinstance(step["output"], dict) and "error" in step["output"])
-    state = f"✅ {step['ms']} ms" if ok else ("⚠️ error" if done else "⏳ running")
+    # Tools the agent runs together return together, so they share one measured duration
+    timing = f"⚡ {batch_size} in parallel · {step.get('ms')} ms" if batch_size > 1 else f"{step.get('ms')} ms"
+    state = f"✅ {timing}" if ok else ("⚠️ error" if done else "⏳ running")
     target = step["input"].get("document_key") or step["input"].get("service_id") or step["input"].get("name") or ""
     st.markdown(
         f"<div class='ge-step'><b>{icon} {label}</b> "
@@ -174,6 +176,11 @@ def render_step(step: dict[str, Any]) -> None:
         st.dataframe(out["applications"], hide_index=True, width="stretch")
     with st.expander("Raw tool call", expanded=False):
         st.json({"input": mask_all(step["input"]), "output": out})
+
+
+def batch_size(steps: list[dict[str, Any]], step: dict[str, Any]) -> int:
+    # Steps that finished with the same duration were one parallel batch of tool calls
+    return sum(1 for s in steps if s.get("ms") is not None and s.get("ms") == step.get("ms"))
 
 
 def render_summary(turn: dict[str, Any]) -> None:
@@ -317,7 +324,7 @@ with process_col:
             with st.expander(f"Request {i + 1}: {len(turn['steps'])} steps, {(turn.get('ms') or 0) / 1000:.0f} s",
                              expanded=latest):
                 for step in turn["steps"]:
-                    render_step(step)
+                    render_step(step, batch_size(turn["steps"], step))
                 if "ms" in turn:
                     render_summary(turn)
 
@@ -384,7 +391,7 @@ if prompt:
                 if step:
                     step.update(status=event["status"], output=event["output"], ms=event["ms"])
                     with live:
-                        render_step(step)
+                        render_step(step, batch_size(turn["steps"], step))
             elif kind == "text":
                 text += event["data"]
                 reply.markdown(text + " ▌")
