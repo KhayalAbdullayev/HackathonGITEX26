@@ -1,0 +1,85 @@
+# Deploys the GovEase AgentCore project from a GitHub-hosted runner.
+# The runner builds and uploads the runtime code zip inside AWS's network path,
+# which the corporate proxy blocks when deploying from a laptop.
+name: Deploy GovEase
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "AgentCoreProject/**"
+      - ".github/workflows/deploy-govease.yml"
+
+# One deploy at a time, so two pushes never race on the same CloudFormation stack
+concurrency:
+  group: deploy-govease
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-west-2
+  AWS_DEFAULT_REGION: us-west-2
+  AWS_PAGER: ""
+  BEDROCK_MODEL_ID: us.anthropic.claude-sonnet-5-5
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: AgentCoreProject
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - uses: astral-sh/setup-uv@v6
+
+      # Workshop accounts issue temporary credentials, so the session token is required
+      # and the secrets must be refreshed when the workshop session rotates them
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: us-west-2
+
+      - name: Check AWS identity
+        run: aws sts get-caller-identity --query Arn --output text --no-cli-pager
+
+      - name: Install AgentCore CLI and CDK dependencies
+        run: |
+          npm install -g @aws/agentcore@1.6.0
+          agentcore --version
+          npm ci --prefix agentcore/cdk
+
+      # The Gateway credential needs the Cognito client secret at deploy time.
+      # Read it from Cognito here instead of storing a second copy in GitHub,
+      # mask it in logs, and write it only to the runner's gitignored .env.local.
+      - name: Provide Gateway client secret
+        run: |
+          read -r POOL_ID CLIENT_ID < <(python3 -c "
+          import json
+          c = next(x for x in json.load(open('agentcore/agentcore.json'))['credentials'] if x['name'] == 'workshop-gateway-oauth')
+          print(c['discoveryUrl'].split('/')[3], c['clientId'])")
+          SECRET="$(aws cognito-idp describe-user-pool-client --user-pool-id "$POOL_ID" --client-id "$CLIENT_ID" \
+            --query UserPoolClient.ClientSecret --output text --no-cli-pager)"
+          echo "::add-mask::$SECRET"
+          printf 'AGENTCORE_CREDENTIAL_WORKSHOP_GATEWAY_OAUTH_CLIENT_SECRET=%s\n' "$SECRET" > agentcore/.env.local
+
+      - name: Deploy
+        run: agentcore deploy --skip-bootstrap --region us-west-2
+
+      - name: Status
+        run: agentcore status
+
+      - name: Smoke test
+        run: |
+          agentcore invoke --runtime GovEaseAgent --payload \
+            '{"prompt": "What documents do I need to renew a business license, and what does it cost?", "actor_id": "CIT-01"}'
