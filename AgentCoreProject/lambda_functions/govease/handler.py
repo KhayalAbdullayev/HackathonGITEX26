@@ -68,8 +68,25 @@ def extract_document(document_key: str) -> dict:
             key = _text(block, blocks).rstrip(":").strip()
             if key:
                 fields[key] = _value_text(block, blocks)
+
+    # A citizen's upload becomes part of their knowledge, so later questions can be answered from it
+    saved = None
+    match = re.match(r"^uploads/(CIT-\d{1,6})/(.+)$", document_key)
+    if match:
+        citizen_id, name = match.groups()
+        lines = [b["Text"] for b in response["Blocks"] if b["BlockType"] == "LINE"]
+        saved = f"knowledge/{citizen_id}/{name.rsplit('.', 1)[0]}.md"
+        body = "\n".join([
+            f"# Uploaded document: {name.split('-', 1)[-1]}",
+            f"Uploaded on {date.today().isoformat()}.",
+            "", "## Extracted fields", *[f"- {k}: {v}" for k, v in fields.items()],
+            "", "## Full text", *lines,
+        ])
+        boto3.client("s3", region_name=REGION).put_object(
+            Bucket=param("documents-bucket"), Key=saved, Body=body.encode(), ContentType="text/markdown"
+        )
     # Only the key-value pairs go back to the agent, never the full text, and nothing is logged
-    return {"document_key": document_key, "fields": fields}
+    return {"document_key": document_key, "fields": fields, "saved_to_knowledge": bool(saved)}
 
 
 # ---------- lookup_service ----------
@@ -177,6 +194,8 @@ def search_knowledge(question: str, citizen_id: str) -> dict:
 
     return {
         "today": date.today().isoformat(),  # Lets the agent answer "next" and "how long until" questions
+        # Tells the agent plainly when it must ask the citizen to upload a document first
+        "personal_documents_found": len(personal),
         "personal_documents": personal,
         "ejari_guide": guide,
         "policy_knowledge_base": policy,

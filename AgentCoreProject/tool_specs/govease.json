@@ -1,7 +1,7 @@
 [
   {
     "name": "extract_document",
-    "description": "Read an uploaded ID, license, or contract from the documents bucket with Amazon Textract and return its form fields as key-value pairs. Use the document_key the citizen provided.",
+    "description": "Read an uploaded ID, license, or contract with Amazon Textract and return its form fields. The document's full text is also saved to the citizen's knowledge, so call search_knowledge afterwards to answer questions about its clauses. Use the document_key the citizen provided.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -46,7 +46,7 @@
   },
   {
     "name": "search_knowledge",
-    "description": "Answer questions about the citizen's own documents, such as their tenancy contract (rent, cheque dates, chiller, deposit, renewal, early termination, move-out date), and about Ejari rules and government policy. Returns the citizen's contract clauses, matching Ejari guide sections, policy passages, and today's date. Cite the clause or section you used.",
+    "description": "Call this first for any question. Searches the citizen's own documents on file (for example their tenancy contract: rent, cheque dates, chiller, deposit, renewal, early termination, move-out date), the Ejari guide, and government policy. Returns personal_documents_found (0 means the citizen has not uploaded that document yet), the passages found, and today's date.",
     "inputSchema": {
       "type": "object",
       "properties": {

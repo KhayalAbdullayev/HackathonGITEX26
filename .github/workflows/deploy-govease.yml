@@ -2,7 +2,7 @@
 # the runtime code upload from laptops. Only the parts that changed are deployed:
 #   lambda_functions/**                 -> update the tool Lambda code (seconds)
 #   app/GovEaseAgent/system_prompt.md   -> publish the prompt to S3; the agent reloads it within 60 s
-#   knowledge/**                        -> publish knowledge files to S3; read on every question
+#   knowledge/shared/**                 -> publish shared guides to S3; read on every question
 #   other app/**, agentcore/**, tool_specs/** -> full AgentCore CDK deploy (minutes)
 name: Deploy GovEase
 
@@ -104,8 +104,9 @@ jobs:
           BUCKET="$(aws ssm get-parameter --name /app/workshop/govease/documents-bucket --query Parameter.Value --output text --no-cli-pager)"
           aws s3 cp AgentCoreProject/app/GovEaseAgent/system_prompt.md "s3://$BUCKET/config/system_prompt.md" \
             --content-type text/markdown --no-cli-pager
-          # --delete keeps S3 in step with the repo, so a removed document stops being used
-          aws s3 sync AgentCoreProject/knowledge/ "s3://$BUCKET/knowledge/" --delete \
+          # Only shared/ is managed from the repo; knowledge/<citizen>/ holds citizens' own uploads.
+          # --delete keeps shared/ in step with the repo, so a removed guide stops being used.
+          aws s3 sync AgentCoreProject/knowledge/shared/ "s3://$BUCKET/knowledge/shared/" --delete \
             --exclude "*" --include "*.md" --content-type text/markdown --no-cli-pager
 
   agent:

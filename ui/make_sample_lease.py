@@ -1,14 +1,16 @@
 """Generate the mock Ejari demo documents for one citizen.
 
-Writes, from one set of contract terms so they always agree:
-  ui/samples/lease-contract-<name>.pdf     signed tenancy contract (upload it in the UI)
+Writes:
+  ui/samples/lease-contract-<name>.pdf     signed tenancy contract with full terms
   ui/samples/national-id-<name>.pdf        matching, valid national ID
-  AgentCoreProject/knowledge/<citizen>/tenancy-contract.md   the contract text the agent answers from
+
+Attach them in the chat. The agent reads them with Textract and saves their text to the
+citizen's knowledge, so contract questions are answered from the uploaded contract itself.
 
 All terms are fictional sample data for the demo, not legal advice. Only the name matches the
 seeded citizen. Key fields are "Label: value" lines so Textract FORMS reads them as key-value pairs.
 
-Usage: python make_sample_lease.py "<name>" <citizen_id>
+Usage: python make_sample_lease.py "<name>"
 """
 
 import sys
@@ -123,32 +125,6 @@ def write_lease_pdf(path: Path, t: dict) -> None:
     pdf.save()
 
 
-def write_contract_markdown(path: Path, t: dict, citizen_id: str) -> None:
-    lines = [
-        f"# Tenancy contract {t['number']} for {t['tenant']} ({citizen_id})",
-        "",
-        "Sample contract for the GovEase demo. Not a real or legal contract.",
-        "",
-        "## Summary",
-        f"- Tenant: {t['tenant']}",
-        f"- Landlord: {t['landlord']}",
-        f"- Property: {t['address']}",
-        f"- Lease start: {t['start'].isoformat()}",
-        f"- Lease end and move-out date: {t['end'].isoformat()}",
-        f"- Annual rent: AED {t['rent']:,}, paid by 4 cheques",
-        f"- Security deposit: AED {t['deposit']:,}",
-        "- Chiller: included in rent",
-        f"- DEWA premise number: {t['dewa']}",
-        "",
-        "## Cheque schedule",
-        *[f"- Cheque {n}: AED {a:,} dated {d.isoformat()}" for n, d, a in t["cheques"]],
-        "",
-        "## Terms and conditions",
-        *[f"### {title}\n{text}\n" for title, text in clauses(t)],
-    ]
-    path.write_text("\n".join(lines))
-
-
 def write_id_pdf(path: Path, name: str) -> None:
     issued = date.today() - timedelta(days=400)
     pdf = canvas.Canvas(str(path), pagesize=A4)
@@ -170,14 +146,10 @@ def write_id_pdf(path: Path, name: str) -> None:
 
 
 if __name__ == "__main__":
-    name, citizen_id = sys.argv[1], sys.argv[2]
+    name = sys.argv[1]
     slug = name.split()[0].lower()
-    terms = contract_terms(name)
     samples = ROOT / "ui" / "samples"
-    knowledge = ROOT / "AgentCoreProject" / "knowledge" / citizen_id
     samples.mkdir(parents=True, exist_ok=True)
-    knowledge.mkdir(parents=True, exist_ok=True)
-    write_lease_pdf(samples / f"lease-contract-{slug}.pdf", terms)
+    write_lease_pdf(samples / f"lease-contract-{slug}.pdf", contract_terms(name))
     write_id_pdf(samples / f"national-id-{slug}.pdf", name)
-    write_contract_markdown(knowledge / "tenancy-contract.md", terms, citizen_id)
-    print("written:", f"lease-contract-{slug}.pdf", f"national-id-{slug}.pdf", f"knowledge/{citizen_id}/tenancy-contract.md")
+    print("written:", f"lease-contract-{slug}.pdf", f"national-id-{slug}.pdf")
